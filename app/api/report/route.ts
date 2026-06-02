@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server'
 import { ChatAnthropic } from '@langchain/anthropic'
 import { HumanMessage } from '@langchain/core/messages'
 import { attributionGraph } from '@/lib/attribution-graph'
@@ -9,29 +8,49 @@ const model = new ChatAnthropic({
 })
 
 export async function GET() {
-  try {
-    const state = await attributionGraph.invoke({} as any)
+  const encoder = new TextEncoder()
 
-    const { results, channelCoverage, totalRevenue, dealCount, touchpointCount } = state
+  const body = new ReadableStream({
+    async start(controller) {
+      const send = (event: string, data: object) =>
+        controller.enqueue(
+          encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+        )
 
-    const topCampaigns = results.slice(0, 5).map(r =>
-      `  ${r.campaign}: last-touch $${r.lastTouch.toLocaleString()}, W-shaped $${r.wShaped.toLocaleString()}` +
-      (r.wShapedRoas ? `, ROAS ${r.wShapedRoas}x` : '')
-    ).join('\n')
+      try {
+        const accState: any = {}
 
-    const channelLines = channelCoverage.map(c =>
-      `  ${c.channel}: ${c.dealsInfluenced} deals influenced, ${c.winRate}% win rate` +
-      (c.markov ? `, Markov credit $${c.markov.toLocaleString()}` : '')
-    ).join('\n')
+        for await (const chunk of await attributionGraph.stream({} as any, {
+          streamMode: 'updates',
+        })) {
+          const nodeName = Object.keys(chunk)[0] as string
+          Object.assign(accState, (chunk as any)[nodeName])
+          send('node', { node: nodeName })
+        }
 
-    const biggestGaps = results
-      .map(r => ({ campaign: r.campaign, gap: r.wShaped - r.lastTouch }))
-      .sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap))
-      .slice(0, 3)
-      .map(r => `  ${r.campaign}: ${r.gap > 0 ? '+' : ''}$${r.gap.toLocaleString()} (W-shaped vs last-touch)`)
-      .join('\n')
+        // Claude insights step
+        send('node', { node: 'insights_start' })
 
-    const prompt = `You are a senior revenue operations analyst writing a monthly attribution report for a VP of Revenue at a B2B SaaS company.
+        const { results = [], channelCoverage = [], totalRevenue = 0, dealCount = 0, touchpointCount = 0 } = accState
+
+        const topCampaigns = results.slice(0, 5).map((r: any) =>
+          `  ${r.campaign}: last-touch $${r.lastTouch.toLocaleString()}, W-shaped $${r.wShaped.toLocaleString()}` +
+          (r.wShapedRoas ? `, ROAS ${r.wShapedRoas}x` : '')
+        ).join('\n')
+
+        const channelLines = channelCoverage.map((c: any) =>
+          `  ${c.channel}: ${c.dealsInfluenced} deals influenced, ${c.winRate}% win rate` +
+          (c.markov ? `, Markov credit $${c.markov.toLocaleString()}` : '')
+        ).join('\n')
+
+        const biggestGaps = results
+          .map((r: any) => ({ campaign: r.campaign, gap: r.wShaped - r.lastTouch }))
+          .sort((a: any, b: any) => Math.abs(b.gap) - Math.abs(a.gap))
+          .slice(0, 3)
+          .map((r: any) => `  ${r.campaign}: ${r.gap > 0 ? '+' : ''}$${r.gap.toLocaleString()} (W-shaped vs last-touch)`)
+          .join('\n')
+
+        const prompt = `You are a senior revenue operations analyst writing a monthly attribution report for a VP of Revenue at a B2B SaaS company.
 
 Attribution data for this period:
 - Total closed revenue: $${totalRevenue.toLocaleString()}
@@ -54,13 +73,27 @@ Write a concise 3-paragraph executive report that:
 
 Write in plain English. No bullet points. No jargon. Be direct and opinionated. Specific numbers only.`
 
-    const response = await model.invoke([new HumanMessage(prompt)])
-    const report = typeof response.content === 'string'
-      ? response.content
-      : response.content.map((b: any) => b.text ?? '').join('')
+        const response = await model.invoke([new HumanMessage(prompt)])
+        const report =
+          typeof response.content === 'string'
+            ? response.content
+            : (response.content as any[]).map((b) => b.text ?? '').join('')
 
-    return NextResponse.json({ report, generatedAt: new Date().toISOString() })
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 })
-  }
+        send('node', { node: 'insights_done' })
+        send('report', { report, generatedAt: new Date().toISOString() })
+      } catch (err: any) {
+        send('error', { error: err.message })
+      }
+
+      controller.close()
+    },
+  })
+
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    },
+  })
 }
