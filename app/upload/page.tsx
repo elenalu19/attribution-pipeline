@@ -1,5 +1,11 @@
 'use client'
 
+declare global {
+  interface Window {
+    pendo?: { track: (event: string, properties?: Record<string, unknown>) => void }
+  }
+}
+
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 
@@ -40,12 +46,46 @@ export default function UploadPage() {
       const data = await res.json()
   
       if (!res.ok) {
-        setError(data.error || 'Upload failed')
+        const errorMessage = data.error || 'Upload failed'
+        setError(errorMessage)
+
+        // Pendo Track: csv_upload_failed (server error)
+        if (typeof window !== 'undefined' && window.pendo) {
+          window.pendo.track('csv_upload_failed', {
+            fileName: file.name,
+            fileSize: file.size,
+            errorMessage: errorMessage.substring(0, 100),
+            rowCount: lines.length - 1,
+            validRowCount: rows.length,
+          })
+        }
       } else {
         setResult(data)
+
+        // Pendo Track: csv_upload_completed
+        if (typeof window !== 'undefined' && window.pendo) {
+          window.pendo.track('csv_upload_completed', {
+            fileName: file.name,
+            fileSize: file.size,
+            rowCount: lines.length - 1,
+            validRowCount: rows.length,
+            insertedCount: data.inserted,
+          })
+        }
       }
     } catch (err: any) {
       setError(err.message)
+
+      // Pendo Track: csv_upload_failed (client/network error)
+      if (typeof window !== 'undefined' && window.pendo) {
+        window.pendo.track('csv_upload_failed', {
+          fileName: file.name,
+          fileSize: file.size,
+          errorMessage: (err.message || 'Unknown error').substring(0, 100),
+          rowCount: 0,
+          validRowCount: 0,
+        })
+      }
     } finally {
       setUploading(false)
     }
