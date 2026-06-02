@@ -1,5 +1,11 @@
 'use client'
 
+declare global {
+  interface Window {
+    pendo?: { track: (event: string, properties?: Record<string, unknown>) => void }
+  }
+}
+
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
@@ -30,6 +36,18 @@ export default function Dashboard() {
       .then(d => {
         setData(d)
         setLoading(false)
+
+        // Pendo Track: attribution_analysis_completed
+        if (typeof window !== 'undefined' && window.pendo) {
+          const channelSet = new Set(d.results?.map((r: AttributionResult) => r.campaign) || [])
+          window.pendo.track('attribution_analysis_completed', {
+            totalRevenue: d.totalRevenue,
+            dealCount: d.dealCount,
+            touchpointCount: d.touchpointCount,
+            campaignCount: d.results?.length || 0,
+            channelCount: channelSet.size,
+          })
+        }
       })
       .catch(err => {
         setError(err.message)
@@ -39,10 +57,27 @@ export default function Dashboard() {
 
   const generateReport = async () => {
     setReportLoading(true)
-    const res = await fetch('/api/report')
-    const data = await res.json()
-    setReport(data.report)
-    setReportLoading(false)
+    try {
+      const res = await fetch('/api/report')
+      const reportData = await res.json()
+      setReport(reportData.report)
+
+      // Pendo Track: ai_report_generated
+      if (typeof window !== 'undefined' && window.pendo && reportData.report) {
+        window.pendo.track('ai_report_generated', {
+          reportLength: reportData.report.length,
+          generatedAt: new Date().toISOString(),
+          totalRevenue: data?.totalRevenue || 0,
+          dealCount: data?.dealCount || 0,
+          touchpointCount: data?.touchpointCount || 0,
+          campaignCount: data?.results?.length || 0,
+        })
+      }
+    } catch {
+      // Don't let report generation errors crash the UI
+    } finally {
+      setReportLoading(false)
+    }
   }
 
   if (loading) return (
