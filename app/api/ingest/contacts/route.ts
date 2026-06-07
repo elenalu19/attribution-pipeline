@@ -10,6 +10,10 @@ import { extractContactRows, ingestContacts, isAuthorized } from '@/lib/ingest'
  * Accepts: { contacts: [...] }, bare array, or single object.
  * Upserts on email — safe for Clay re-runs and retries.
  */
+export async function GET() {
+  return NextResponse.json({ ok: true })
+}
+
 export async function POST(request: Request) {
   if (!isAuthorized(request)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
